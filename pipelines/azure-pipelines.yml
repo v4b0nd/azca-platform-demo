@@ -1,0 +1,53 @@
+# Azure DevOps equivalent of .github/workflows/deploy.yml
+# Service connections: one Azure Resource Manager connection per environment using
+# workload identity federation (no secret). Name them below.
+trigger:
+  branches: { include: [main] }
+  paths: { include: [infra/*, apps/*, scripts/*, pipelines/*] }
+
+pr:
+  branches: { include: [main] }
+
+parameters:
+  - name: apps
+    type: object
+    default: [sample-web, shop-api, ai-assistant]
+
+variables:
+  location: uksouth
+  devServiceConnection: sc-azure-dev
+  prodServiceConnection: sc-azure-prod
+
+stages:
+  - stage: WhatIf
+    condition: eq(variables['Build.Reason'], 'PullRequest')
+    jobs:
+      - ${{ each app in parameters.apps }}:
+          - template: deploy-app.yml
+            parameters:
+              app: '${{ app }}'
+              environment: dev
+              serviceConnection: '${{ variables.devServiceConnection }}'
+              whatIf: true
+
+  - stage: Dev
+    dependsOn: []
+    condition: ne(variables['Build.Reason'], 'PullRequest')
+    jobs:
+      - ${{ each app in parameters.apps }}:
+          - template: deploy-app.yml
+            parameters:
+              app: '${{ app }}'
+              environment: dev
+              serviceConnection: '${{ variables.devServiceConnection }}'
+
+  - stage: Prod
+    dependsOn: Dev
+    condition: and(succeeded(), ne(variables['Build.Reason'], 'PullRequest'))
+    jobs:
+      - ${{ each app in parameters.apps }}:
+          - template: deploy-app.yml
+            parameters:
+              app: '${{ app }}'
+              environment: prod
+              serviceConnection: '${{ variables.prodServiceConnection }}'
