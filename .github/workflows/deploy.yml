@@ -1,0 +1,78 @@
+name: deploy
+
+# DEMO SCOPE: this pipeline deploys only the apps listed in DEMO_APPS (sample-web) and only to dev.
+# To widen it later: put more folder names in DEMO_APPS (or use `ls apps/`), and restore the prod job
+# from the template (see the comment at the bottom).
+
+on:
+  push:
+    branches: [main]
+    paths: ['infra/**', 'apps/**', 'scripts/**', '.github/workflows/**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      app:
+        description: 'App folder under apps/ (blank = the demo list)'
+        required: false
+
+permissions:
+  id-token: write   # OIDC federated login, no client secret stored
+  contents: read
+
+env:
+  DEMO_APPS: 'sample-web'   # space-separated folder names under apps/
+
+jobs:
+  apps:
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: list
+        env:
+          APP: ${{ inputs.app }}
+        run: |
+          if [ -n "$APP" ]; then
+            [ -d "apps/$APP" ] || { echo "::error::No folder apps/$APP"; exit 1; }
+            echo "list=$(jq -cn --arg a "$APP" '[$a]')" >> "$GITHUB_OUTPUT"
+          else
+            echo "list=$(printf '%s\n' $DEMO_APPS | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
+          fi
+
+  what-if:
+    if: github.event_name == 'pull_request'
+    needs: apps
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJson(needs.apps.outputs.list) }}
+    uses: ./.github/workflows/deploy-app.yml
+    with: { app: '${{ matrix.app }}', environment: dev, what-if: true }
+    secrets: inherit
+
+  dev:
+    if: github.event_name != 'pull_request'
+    needs: apps
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJson(needs.apps.outputs.list) }}
+    uses: ./.github/workflows/deploy-app.yml
+    with: { app: '${{ matrix.app }}', environment: dev }
+    secrets: inherit
+
+  # prod is switched off for the demo. To turn it on, add this job back (and a "prod" GitHub
+  # environment with required reviewers, plus a federated credential for environment:prod):
+  #
+  # prod:
+  #   if: github.event_name != 'pull_request'
+  #   needs: [apps, dev]
+  #   strategy:
+  #     fail-fast: false
+  #     matrix:
+  #       app: ${{ fromJson(needs.apps.outputs.list) }}
+  #   uses: ./.github/workflows/deploy-app.yml
+  #   with: { app: '${{ matrix.app }}', environment: prod }
+  #   secrets: inherit

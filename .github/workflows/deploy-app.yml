@@ -1,0 +1,41 @@
+name: deploy-app (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      app: { type: string, required: true }
+      environment: { type: string, required: true }
+      what-if: { type: boolean, default: false }
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    # GitHub environment holds AZURE_CLIENT_ID / AZURE_TENANT_ID / AZURE_SUBSCRIPTION_ID / AZURE_LOCATION
+    # as environment variables (vars), plus any protection rules.
+    environment: ${{ inputs.environment }}
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Skip if this app has no ${{ inputs.environment }} parameter file
+        id: check
+        run: |
+          if [ -f "apps/${{ inputs.app }}/${{ inputs.environment }}.bicepparam" ]; then echo "run=true" >> "$GITHUB_OUTPUT";
+          else echo "No apps/${{ inputs.app }}/${{ inputs.environment }}.bicepparam, skipping"; echo "run=false" >> "$GITHUB_OUTPUT"; fi
+
+      - uses: azure/login@v3
+        if: steps.check.outputs.run == 'true'
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Deploy
+        if: steps.check.outputs.run == 'true'
+        run: |
+          az bicep install
+          scripts/deploy.sh "apps/${{ inputs.app }}" "${{ inputs.environment }}" \
+            "${{ vars.AZURE_LOCATION || 'uksouth' }}" "${{ github.sha }}" \
+            ${{ inputs.what-if && '--what-if' || '' }}
